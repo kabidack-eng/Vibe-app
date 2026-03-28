@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VIBE - Social App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .snap-y { scroll-snap-type: y mandatory; }
+        .snap-start { scroll-snap-align: start; }
+        #app { max-width: 450px; margin: 0 auto; min-height: 100vh; background: black; position: relative; }
+        .comment-modal { background: rgba(0,0,0,0.95); backdrop-filter: blur(10px); }
+    </style>
+</head>
+<body class="bg-zinc-950 text-white">
+    <div id="app" class="flex flex-col">
+        
+        <div id="auth-screen" class="hidden fixed inset-0 z-[100] bg-black flex items-center justify-center p-6">
+            <div class="w-full space-y-6 text-center">
+                <h1 class="text-5xl font-black italic tracking-tighter">VIBE</h1>
+                <input id="username-input" class="w-full bg-zinc-900 border border-zinc-800 p-4 rounded-2xl outline-none" placeholder="Username">
+                <button id="auth-btn" onclick="setProfile()" class="w-full bg-white text-black font-black py-4 rounded-2xl">START VIBING</button>
+            </div>
+        </div>
+
+        <header id="main-header" class="p-4 bg-black sticky top-0 z-50 border-b border-zinc-900">
+            <div class="flex justify-between items-center mb-4">
+                <h1 class="text-2xl font-black italic tracking-tighter">VIBE</h1>
+                <div class="flex gap-5 text-zinc-400">
+                    <i data-lucide="search" onclick="showView('search')"></i>
+                    <i data-lucide="user" onclick="showView('profile')"></i>
+                </div>
+            </div>
+            <div id="feed-tabs" class="flex gap-6 text-sm font-bold border-t border-zinc-900 pt-3">
+                <button id="tab-explore" onclick="setFeedType('explore')" class="text-white border-b-2 border-white pb-1">Explore</button>
+                <button id="tab-following" onclick="setFeedType('following')" class="text-zinc-500 pb-1">Following</button>
+            </div>
+        </header>
+
+        <main id="content" class="flex-1 overflow-y-auto scrollbar-hide pb-20">
+            <div id="view-feed" class="p-2 space-y-4"></div>
+            <div id="view-reels" class="hidden h-screen snap-y overflow-y-scroll scrollbar-hide"></div>
+            
+            <div id="view-search" class="hidden p-4 space-y-4">
+                <input oninput="searchUsers(this.value)" class="w-full bg-zinc-900 border border-zinc-800 p-3 rounded-xl outline-none" placeholder="Search creators...">
+                <div id="search-results" class="space-y-3"></div>
+            </div>
+            
+            <div id="view-upload" class="hidden p-6 space-y-6">
+                <h2 class="text-2xl font-black">NEW VIBE</h2>
+                <div id="upload-box" class="aspect-[4/5] border-2 border-dashed border-zinc-800 rounded-3xl flex flex-col items-center justify-center gap-4 bg-zinc-900/20 overflow-hidden">
+                    <i data-lucide="camera" class="text-zinc-600 w-12 h-12"></i>
+                    <label class="bg-white text-black px-6 py-2 rounded-xl font-bold cursor-pointer">
+                        SELECT FILE
+                        <input type="file" id="file-input" class="hidden" accept="image/*,video/*" onchange="previewFile(event)">
+                    </label>
+                </div>
+                <button id="share-btn" onclick="uploadPost()" class="hidden w-full bg-blue-600 py-4 rounded-2xl font-black">SHARE NOW</button>
+            </div>
+
+            <div id="view-profile" class="hidden p-4 space-y-6">
+                <div id="profile-header"></div>
+                <div id="profile-posts" class="grid grid-cols-3 gap-1"></div>
+            </div>
+        </main>
+
+        <div id="comment-modal" class="hidden fixed inset-0 z-[200] comment-modal p-4 flex flex-col">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="font-bold">Comments</h3>
+                <i data-lucide="x" onclick="closeComments()" class="cursor-pointer"></i>
+            </div>
+            <div id="comments-list" class="flex-1 overflow-y-auto space-y-4 mb-4"></div>
+            <div class="flex gap-2">
+                <input id="comment-input" class="flex-1 bg-zinc-900 p-3 rounded-xl outline-none" placeholder="Add a comment...">
+                <button onclick="sendComment()" class="bg-blue-600 px-4 rounded-xl font-bold">Post</button>
+            </div>
+        </div>
+
+        <nav id="bottom-nav" class="fixed bottom-0 left-0 right-0 max-w-[450px] mx-auto bg-black border-t border-zinc-900 p-4 flex justify-around items-center z-50">
+            <i data-lucide="home" onclick="showView('feed')"></i>
+            <i data-lucide="clapperboard" onclick="showView('reels')"></i>
+            <div onclick="showView('upload')" class="bg-white text-black p-1 rounded-lg cursor-pointer"><i data-lucide="plus"></i></div>
+            <i data-lucide="search" onclick="showView('search')"></i>
+            <i data-lucide="user" onclick="showView('profile')"></i>
+        </nav>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, addDoc, onSnapshot, updateDoc, arrayUnion, arrayRemove, query, orderBy } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(window.__firebase_config || '{}');
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = window.__app_id || 'vibe-v3-final';
+
+        let currentUser = null, userData = null, selectedFileData = null, selectedFileType = null, activePostId = null;
+        let feedType = 'explore'; // 'explore' or 'following'
+
+        const initAuth = async () => {
+            if (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token) {
+                await signInWithCustomToken(auth, window.__initial_auth_token);
+            } else { await signInAnonymously(auth); }
+        };
+        initAuth();
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                const userDoc = await getDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'info'));
+                if (userDoc.exists()) {
+                    userData = userDoc.data();
+                    document.getElementById('auth-screen').classList.add('hidden');
+                    loadPosts();
+                } else { document.getElementById('auth-screen').classList.remove('hidden'); }
+            }
+        });
+
+        window.setProfile = async () => {
+            const username = document.getElementById('username-input').value.trim();
+            if (!username || !currentUser) return;
+            const profile = { username, uid: currentUser.uid, following: [], followers: [], createdAt: Date.now() };
+            await setDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile', 'info'), profile);
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', currentUser.uid), profile);
+            location.reload();
+        };
+
+        window.toggleFollow = async (targetId) => {
+            if (!currentUser || targetId === currentUser.uid) return;
+            const myRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'profile', 'info');
+            const targetPublicRef = doc(db, 'artifacts', appId, 'public', 'data', 'users', targetId);
+            
+            const isFollowing = userData.following?.includes(targetId);
+            
+            await updateDoc(myRef, { following: isFollowing ? arrayRemove(targetId) : arrayUnion(targetId) });
+            await updateDoc(targetPublicRef, { followers: isFollowing ? arrayRemove(currentUser.uid) : arrayUnion(currentUser.uid) });
+            
+            // Re-fetch my data
+            const updated = await getDoc(myRef);
+            userData = updated.data();
+        };
+
+        window.setFeedType = (type) => {
+            feedType = type;
+            document.getElementById('tab-explore').className = type === 'explore' ? 'text-white border-b-2 border-white pb-1' : 'text-zinc-500 pb-1';
+            document.getElementById('tab-following').className = type === 'following' ? 'text-white border-b-2 border-white pb-1' : 'text-zinc-500 pb-1';
+            loadPosts();
+        };
+
+        window.previewFile = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            selectedFileType = file.type.startsWith('video') ? 'video' : 'image';
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                selectedFileData = event.target.result;
+                document.getElementById('upload-box').innerHTML = selectedFileType === 'image' 
+                    ? `<img src="${selectedFileData}" class="w-full h-full object-cover">` 
+                    : `<video src="${selectedFileData}" class="w-full h-full object-cover" controls autoplay muted></video>`;
+                document.getElementById('share-btn').classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        };
+
+        window.uploadPost = async () => {
+            if (!selectedFileData || !userData) return;
+            const btn = document.getElementById('share-btn');
+            btn.innerText = "UPLOADING..."; btn.disabled = true;
+            await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'posts'), {
+                userId: currentUser.uid, username: userData.username, content: selectedFileData, type: selectedFileType, likes: [], comments: [], createdAt: Date.now()
+            });
+            location.reload();
+        };
+
+        function loadPosts() {
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'posts'), (snap) => {
+                let posts = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => b.createdAt - a.createdAt);
+                
+                if (feedType === 'following') {
+                    posts = posts.filter(p => userData.following?.includes(p.userId) || p.userId === currentUser.uid);
+                }
+
+                renderFeed(posts);
+                renderReels(posts.filter(p => p.type === 'video'));
+                renderProfile(posts.filter(p => p.userId === currentUser.uid));
+            });
+        }
+
+        function renderFeed(posts) {
+            document.getElementById('view-feed').innerHTML = posts.filter(p => p.type === 'image').map(post => `
+                <div class="bg-zinc-900 rounded-3xl overflow-hidden mb-4 border border-zinc-800">
+                    <div class="p-4 flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-full bg-zinc-700 flex items-center justify-center font-bold">${post.username[0]}</div>
+                            <span class="font-bold">@${post.username}</span>
+                        </div>
+                        ${post.userId !== currentUser.uid ? `<button onclick="toggleFollow('${post.userId}')" class="text-xs font-bold text-blue-500">${userData.following?.includes(post.userId) ? 'Following' : 'Follow'}</button>` : ''}
+                    </div>
+                    <img src="${post.content}" class="w-full aspect-square object-cover">
+                    <div class="p-4 flex gap-6">
+                        <div onclick="window.toggleLike('${post.id}', ${JSON.stringify(post.likes)})" class="flex items-center gap-2 cursor-pointer"><i data-lucide="heart" class="${post.likes?.includes(currentUser.uid) ? 'fill-red-500 text-red-500' : ''}"></i><span>${post.likes?.length || 0}</span></div>
+                        <div onclick="window.openComments('${post.id}')" class="flex items-center gap-2 cursor-pointer"><i data-lucide="message-circle"></i><span>${(post.comments || []).length}</span></div>
+                    </div>
+                </div>`).join('');
+            lucide.createIcons();
+        }
+
+        function renderReels(reels) {
+            document.getElementById('view-reels').innerHTML = reels.map(r => `
+                <div class="h-screen w-full snap-start relative flex items-center justify-center">
+                    <video src="${r.content}" class="h-full w-full object-cover" loop autoplay muted playsinline></video>
+                    <div class="absolute bottom-10 left-6 font-bold">@${r.username}</div>
+                    <div class="absolute bottom-12 right-4 flex flex-col gap-6">
+                        <div onclick="window.toggleLike('${r.id}', ${JSON.stringify(r.likes)})" class="flex flex-col items-center"><i data-lucide="heart" class="${r.likes?.includes(currentUser.uid) ? 'fill-red-500 text-red-500' : ''}"></i><span>${r.likes?.length || 0}</span></div>
+                        <i data-lucide="message-circle" onclick="window.openComments('${r.id}')"></i>
+                    </div>
+                </div>`).join('');
+            lucide.createIcons();
+        }
+
+        function renderProfile(myPosts) {
+            document.getElementById('profile-header').innerHTML = `
+                <div class="flex items-center gap-6">
+                    <div class="w-20 h-20 rounded-full bg-zinc-800 flex items-center justify-center text-2xl font-bold border-2 border-zinc-700">${userData.username[0]}</div>
+                    <div class="flex-1">
+                        <h2 class="text-xl font-bold">@${userData.username}</h2>
+                        <div class="flex gap-4 mt-2 text-sm">
+                            <span><b>${myPosts.length}</b> Posts</span>
+                            <span><b>${userData.followers?.length || 0}</b> Followers</span>
+                            <span><b>${userData.following?.length || 0}</b> Following</span>
+                        </div>
+                    </div>
+                </div>`;
+            document.getElementById('profile-posts').innerHTML = myPosts.map(p => `<div class="aspect-square bg-zinc-900 border border-zinc-950">${p.type==='image'?`<img src="${p.content}" class="w-full h-full object-cover">`:`<video src="${p.content}" class="w-full h-full object-cover"></video>`}</div>`).join('');
+        }
+
+        window.toggleLike = async (postId, likes) => {
+            const postRef = doc(db, 'artifacts', appId, 'public', 'data', 'posts', postId);
+            await updateDoc(postRef, { likes: likes.includes(currentUser.uid) ? arrayRemove(currentUser.uid) : arrayUnion(currentUser.uid) });
+        };
+
+        window.openComments = (postId) => {
+            activePostId = postId;
+            document.getElementById('comment-modal').classList.remove('hidden');
+            onSnapshot(doc(db, 'artifacts', appId, 'public', 'data', 'posts', postId), (doc) => {
+                const comments = doc.data().comments || [];
+                document.getElementById('comments-list').innerHTML = comments.map(c => `<div class="text-sm"><span class="font-bold">@${c.username}</span> ${c.text}</div>`).join('') || '<p class="text-zinc-500">No comments yet.</p>';
+            });
+        };
+
+        window.sendComment = async () => {
+            const input = document.getElementById('comment-input');
+            if (!input.value.trim() || !activePostId) return;
+            await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'posts', activePostId), {
+                comments: arrayUnion({ username: userData.username, text: input.value.trim(), at: Date.now() })
+            });
+            input.value = "";
+        };
+
+        window.closeComments = () => { document.getElementById('comment-modal').classList.add('hidden'); activePostId = null; };
+
+        window.showView = (v) => {
+            ['feed', 'reels', 'upload', 'profile', 'search'].forEach(id => document.getElementById(`view-${id}`).classList.add('hidden'));
+            document.getElementById(`view-${v}`).classList.remove('hidden');
+            document.getElementById('main-header').classList.toggle('hidden', v === 'reels' || v === 'upload' || v === 'profile');
+            lucide.createIcons();
+        };
+
+        window.searchUsers = (val) => {
+            if(!val) return document.getElementById('search-results').innerHTML = '';
+            onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'users'), (snap) => {
+                const users = snap.docs.map(d => d.data()).filter(u => u.username.toLowerCase().includes(val.toLowerCase()));
+                document.getElementById('search-results').innerHTML = users.map(u => `
+                    <div class="flex items-center gap-4 bg-zinc-900 p-3 rounded-2xl">
+                        <div class="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center font-bold">${u.username[0]}</div>
+                        <div class="flex-1 font-bold">@${u.username}</div>
+                        ${u.uid !== currentUser.uid ? `<button onclick="toggleFollow('${u.uid}')" class="bg-white text-black px-4 py-1 rounded-full text-xs font-bold">${userData.following?.includes(u.uid) ? 'Following' : 'Follow'}</button>` : ''}
+                    </div>`).join('');
+            });
+        };
+
+        lucide.createIcons();
+    </script>
+</body>
+</html>
+
+
